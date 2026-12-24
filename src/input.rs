@@ -1,0 +1,229 @@
+//! A bounded application keyboard decoder. Paste payloads never become keys.
+use crate::{byte, ready};
+use std::io;
+
+/// Common application keys, with unrecognized sequences kept out of shortcuts.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Function keys F1 through F12.
+    Function(u8),
+    /// Forward delete.
+    Delete,
+    /// Focus gained or lost.
+    Focus(bool),
+    /// Mouse action in cell coordinates.
+    Mouse(crate::Mouse),
+    /// Key with explicit Shift, Alt or Control bits.
+    Modified(Box<Key>, crate::Modifiers),
+    /// One printable scalar.
+    Char(char),
+    /// ASCII control code, e.g. 3 for Ctrl+C.
+    Ctrl(u8),
+    /// Accept.
+    Enter,
+    /// Leave the current mode.
+    Esc,
+    /// Delete the preceding grapheme.
+    Backspace,
+    /// Focus traversal.
+    Tab,
+    /// Up arrow.
+    Up,
+    /// Down arrow.
+    Down,
+    /// Left arrow.
+    Left,
+    /// Right arrow.
+    Right,
+    /// First row.
+    Home,
+    /// Last row.
+    End,
+    /// Previous page.
+    PageUp,
+    /// Next page.
+    PageDown,
+    /// Complete UTF-8 bracketed paste, at most 4096 bytes.
+    Paste(String),
+    /// Malformed input, oversize paste or an unsupported escape sequence.
+    Rejected,
+}
+
+const END: &[u8] = b"\x1b[201~";
+const MAX: usize = 4096;
+
+#[derive(Default)]
+pub(super) struct Decoder {
+    buf: Vec<u8>,
+    paste: bool,
+    matched: usize,
+    over: bool,
+}
+
+impl Decoder {
+    pub(super) fn read(&mut self, timeout: u16) -> io::Result<Option<Key>> {
+        // Cap work per turn even if another process is continuously writing.
+        for i in 0..512 {
+            let wait = if !self.paste && self.buf == b"\x1b" {
+                32
+            } else if i == 0 {
+                timeout
+            } else {
+                0
+            };
+            if !ready(wait.into())? {
+                if !self.paste && self.buf == b"\x1b" {
+                    self.buf.clear();
+                    return Ok(Some(Key::Esc));
+                }
+                break;
+            }
+            if let Some(key) = self.push(byte()?) {
+                return Ok(Some(key));
+            }
+        }
+        Ok(None)
+    }
+
+    fn push(&mut self, b: u8) -> Option<Key> {
+        if self.paste {
+            if self.buf.len() < MAX + END.len() {
+                self.buf.push(b);
+            } else {
+                self.over = true;
+            }
+            self.matched = if b == END[self.matched] {
+                self.matched + 1
+            } else {
+                usize::from(b == END[0])
+            };
+            if self.matched < END.len() {
+                return None;
+            }
+            let mut paste = std::mem::take(self);
+            if paste.over {
+                return Some(Key::Rejected);
+            }
+            paste.buf.truncate(paste.buf.len() - END.len());
+            return Some(String::from_utf8(paste.buf).map_or(Key::Rejected, Key::Paste));
+        }
+        if self.buf.is_empty() && b.is_ascii() && b != 27 {
+            return Some(match b {
+                8 | 127 => Key::Backspace,
+                9 => Key::Tab,
+                10 | 13 => Key::Enter,
+                0..=31 => Key::Ctrl(b),
+                _ => Key::Char(b as char),
+            });
+        }
+        if self.buf.len() < 32 {
+            self.buf.push(b);
+        } else {
+            self.over = true;
+        }
+        if self.buf[0] == 27 {
+            if self.buf.len() == 1
+                || (matches!(self.buf[1], b'[' | b'O')
+                    && (self.buf.len() == 2 || (0x20..0x40).contains(&b)))
+            {
+                return None;
+            }
+            if self.over {
+                *self = Self::default();
+                return Some(Key::Rejected);
+            }
+            let key = match self.buf.as_slice() {
+                b"\x1b[200~" => {
+                    self.paste = true;
+                    self.buf.clear();
+                    return None;
+                }
+                [27, b'O', code @ b'P'..=b'S'] => Key::Function(*code - b'P' + 1),
+                b"\x1b[A" | b"\x1bOA" => Key::Up,
+                b"\x1b[B" | b"\x1bOB" => Key::Down,
+                b"\x1b[C" | b"\x1bOC" => Key::Right,
+                b"\x1b[D" | b"\x1bOD" => Key::Left,
+                b"\x1b[H" | b"\x1bOH" | b"\x1b[1~" | b"\x1b[7~" => Key::Home,
+                b"\x1b[F" | b"\x1bOF" | b"\x1b[4~" | b"\x1b[8~" => Key::End,
+                b"\x1b[5~" => Key::PageUp,
+                b"\x1b[6~" => Key::PageDown,
+                _ => crate::events::extended(&self.buf).unwrap_or(Key::Rejected),
+            };
+            *self = Self::default();
+            return Some(key);
+        }
+        let key = match std::str::from_utf8(&self.buf) {
+            Ok(s) => s
+                .chars()
+                .next()
+                .filter(|c| !c.is_control())
+                .map_or(Key::Rejected, Key::Char),
+            Err(e) if e.error_len().is_none() => return None,
+            Err(_) => Key::Rejected,
+        };
+        self.buf.clear();
+        Some(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn decode(input: &str) -> Vec<Key> {
+        let mut decoder = Decoder::default();
+        input.bytes().filter_map(|b| decoder.push(b)).collect()
+    }
+    #[test]
+    fn navigation_and_utf8_are_atomic() {
+        assert_eq!(
+            decode("猫\x1b[A\x1b[6~\x1b[33;2u"),
+            [
+                Key::Char('猫'),
+                Key::Up,
+                Key::PageDown,
+                Key::Modified(
+                    Box::new(Key::Char('!')),
+                    crate::Modifiers {
+                        shift: true,
+                        ..Default::default()
+                    }
+                )
+            ]
+        );
+    }
+    #[test]
+    fn drain_oversize_paste_without_leaking_shortcuts() {
+        assert_eq!(decode("\x1b[99;88u"), [Key::Rejected]);
+        assert_eq!(
+            decode(&format!("\x1b[200~{}q\r\x1b[201~t", "x".repeat(MAX))),
+            [Key::Rejected, Key::Char('t')]
+        );
+        assert_eq!(
+            decode("\x1b[200~q\r\x1b[A\x1b[201~"),
+            [Key::Paste("q\r\x1b[A".into())]
+        );
+    }
+}
+
+#[test]
+fn function_keys_and_modified_motion() {
+    let mut d = Decoder::default();
+    let events: Vec<_> = b"\x1bOP\x1b[24~\x1b[5;2~"
+        .iter()
+        .filter_map(|&b| d.push(b))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            Key::Function(1),
+            Key::Function(12),
+            Key::Modified(
+                Box::new(Key::PageUp),
+                crate::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                }
+            )
+        ]
+    );
+}
