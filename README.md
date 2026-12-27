@@ -37,3 +37,7 @@ The optional Linux `signals` feature exposes `Signals` for single-threaded foreg
 `Screen::present_rows` accepts a complete borrowed image. It validates changed visible rows before writing, emits one synchronized update and keeps a shadow after success. The host clips text to terminal width before presentation. Unchanged displays produce no output. Call `invalidate` when external output has damaged the screen. A write failure invalidates the shadow automatically. Restore or replace the failing device before retrying.
 
 Call `cursor(Some((x, y, Cursor::Bar)))` after presentation for a hardware caret or `cursor(None)` to hide it. Coordinates are zero-based. The lease restores the default cursor on drop. The application decoder recognizes F1–F12 and modified Delete and Page keys. Match `Key::Function(n)` when upgrading exhaustive matches. Enable protocols explicitly. Capability hints do not imply a negotiated response.
+
+Application shortcuts can use `Key::shortcut_parts()` to normalize one decoded
+key without coupling to a UI crate. Pasted text, focus, mouse and rejected
+reports never become shortcut keys. Legacy terminal limitations still apply.

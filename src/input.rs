@@ -227,3 +227,73 @@ fn function_keys_and_modified_motion() {
         ]
     );
 }
+
+impl Key {
+    /// Convert a single decoded key to a canonical shortcut name and modifiers.
+    /// This never converts paste, pointer, focus, or rejected input into a key.
+    /// Legacy terminals cannot distinguish every modifier combination (e.g.
+    /// Ctrl+I versus Tab); callers must not promise unavailable bindings.
+    pub fn shortcut_parts(&self) -> Option<(String, crate::Modifiers)> {
+        let (key, mut mods) = match self {
+            Self::Modified(k, mods) => (k.as_ref(), *mods),
+            other => (other, crate::Modifiers::default()),
+        };
+        let name = match key {
+            Self::Char(' ') => "space".into(),
+            Self::Char(c) if !c.is_control() && !c.is_whitespace() => c.to_string().to_lowercase(),
+            Self::Ctrl(c @ 1..=26) => {
+                mods.ctrl = true;
+                char::from(b'a' + c - 1).to_string()
+            }
+            Self::Function(n @ 1..=12) => format!("f{n}"),
+            Self::Enter => "enter".into(),
+            Self::Esc => "escape".into(),
+            Self::Backspace => "backspace".into(),
+            Self::Delete => "delete".into(),
+            Self::Tab => "tab".into(),
+            Self::Up => "up".into(),
+            Self::Down => "down".into(),
+            Self::Left => "left".into(),
+            Self::Right => "right".into(),
+            Self::Home => "home".into(),
+            Self::End => "end".into(),
+            Self::PageUp => "pageup".into(),
+            Self::PageDown => "pagedown".into(),
+            _ => return None,
+        };
+        Some((name, mods))
+    }
+}
+
+#[test]
+fn shortcut_adapter_never_reinterprets_paste() {
+    let mut decoder = Decoder::default();
+    let events: Vec<_> = "猫\x01\x1b[Z\x1b[200~q\r\x1b[201~"
+        .bytes()
+        .filter_map(|b| decoder.push(b))
+        .collect();
+    assert_eq!(events[0].shortcut_parts().map(|p| p.0), Some("猫".into()));
+    assert_eq!(
+        events[1].shortcut_parts(),
+        Some((
+            "a".into(),
+            crate::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            }
+        ))
+    );
+    assert_eq!(
+        events[2].shortcut_parts(),
+        Some((
+            "tab".into(),
+            crate::Modifiers {
+                shift: true,
+                ..Default::default()
+            }
+        ))
+    );
+    assert_eq!(events[3].shortcut_parts(), None);
+    assert_eq!(Key::Rejected.shortcut_parts(), None);
+    assert_eq!(Key::Focus(true).shortcut_parts(), None);
+}
