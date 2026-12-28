@@ -41,3 +41,11 @@ Call `cursor(Some((x, y, Cursor::Bar)))` after presentation for a hardware caret
 Application shortcuts can use `Key::shortcut_parts()` to normalize one decoded
 key without coupling to a UI crate. Pasted text, focus, mouse and rejected
 reports never become shortcut keys. Legacy terminal limitations still apply.
+
+## Desktop application identity
+
+This crate is a terminal-ownership library, not a terminal emulator or
+standalone interactive application. The installable shell entry belongs
+to [Weft](../weft/README.md), which uses bd-terminal and runs through
+the user's configured terminal. Do not install a desktop entry whose Exec
+is `bd-terminal`; the library does not provide that executable.
