@@ -1,6 +1,10 @@
 # bd-terminal
 
+<img align="right" src="assets/repo-mark.svg" alt="bd-terminal repository mark: terminal window, caret and restoration loop" width="96" height="96">
+
 Own and restore a Unix terminal during an interactive prompt.
+
+[Build & run](#try-it) · [Checks](scripts/check) · [Development checkpoint](HANDOFF.md) · [Baby Dragon](https://github.com/vesper-dynamics/baby-dragon)
 
 Lease::acquire saves stdin modes, enters raw input and enables requested protocols. Drop attempts to restore state. byte reads exactly one byte. ready polls without buffering. Weft owns escape decoding, signals, foreground jobs and resize policy. Forced termination cannot run a destructor.
 
@@ -46,6 +50,6 @@ reports never become shortcut keys. Legacy terminal limitations still apply.
 
 This crate is a terminal-ownership library, not a terminal emulator or
 standalone interactive application. The installable shell entry belongs
-to [Weft](../weft/README.md), which uses bd-terminal and runs through
+to [Weft](https://github.com/vesper-dynamics/weft/blob/main/README.md), which uses bd-terminal and runs through
 the user's configured terminal. Do not install a desktop entry whose Exec
 is `bd-terminal`; the library does not provide that executable.
