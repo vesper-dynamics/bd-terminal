@@ -1,4 +1,8 @@
-# bd-terminal checkpoint · 2026-12-18
+# bd-terminal checkpoint · 2026-12-28
+
+The application decoder treats complete OSC/DCS/SOS/PM/APC response strings as rejected input, discarding payloads in constant space until the terminator. This prevents unsolicited terminal response text from becoming shortcuts. Fixture tests cover long and incomplete strings, OSC BEL, ST and literal bracketed paste.
+
+## 2026-12-18
 
 The optional graphics feature adds [one native placement](docs/architecture.md#native-placements) to the existing revocable prompt display. Its cleanup targets only the allocated image. The DEC 1049 path begins synchronized output before switching screens. The separate Screen API is unchanged.
 

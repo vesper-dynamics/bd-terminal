@@ -44,7 +44,9 @@ Call `cursor(Some((x, y, Cursor::Bar)))` after presentation for a hardware caret
 
 Application shortcuts can use `Key::shortcut_parts()` to normalize one decoded
 key without coupling to a UI crate. Pasted text, focus, mouse and rejected
-reports never become shortcut keys. Legacy terminal limitations still apply.
+reports never become shortcut keys. Unsupported terminal control strings are drained
+without exposing their payload as input; an incomplete string stays discarded until
+its terminator, like incomplete bracketed paste. Legacy terminal limitations still apply.
 
 ## Desktop application identity
 

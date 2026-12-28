@@ -58,6 +58,14 @@ pub(super) struct Decoder {
     paste: bool,
     matched: usize,
     over: bool,
+    // Unsupported OSC/DCS/SOS/PM/APC strings use constant space until ST.
+    control_string: Option<ControlString>,
+}
+
+#[derive(Clone, Copy)]
+struct ControlString {
+    osc: bool,
+    escape: bool,
 }
 
 impl Decoder {
@@ -106,6 +114,26 @@ impl Decoder {
             }
             paste.buf.truncate(paste.buf.len() - END.len());
             return Some(String::from_utf8(paste.buf).map_or(Key::Rejected, Key::Paste));
+        }
+        if let Some(control) = &mut self.control_string {
+            if (control.osc && b == 7) || (control.escape && b == b'\\') {
+                self.control_string = None;
+                return Some(Key::Rejected);
+            }
+            control.escape = b == 27;
+            return None;
+        }
+        // Reject entire terminal-response control strings, not merely their
+        // introducer. Payload bytes (including Enter and shortcuts) have no
+        // application authority. OSC may terminate on BEL as well as ESC \.
+        // The per-read work cap still applies and no content is retained.
+        if self.buf == b"\x1b" && matches!(b, b']' | b'P' | b'X' | b'^' | b'_') {
+            self.buf.clear();
+            self.control_string = Some(ControlString {
+                osc: b == b']',
+                escape: false,
+            });
+            return None;
         }
         if self.buf.is_empty() && b.is_ascii() && b != 27 {
             return Some(match b {
@@ -191,6 +219,28 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn control_string_payloads_never_become_application_keys() {
+        for intro in [']', 'P', 'X', '^', '_'] {
+            assert_eq!(
+                decode(&format!(
+                    "\x1b{intro}q\r\x1b[A;{}\x1b\\t",
+                    "x".repeat(MAX * 2)
+                )),
+                [Key::Rejected, Key::Char('t')]
+            );
+        }
+        assert_eq!(
+            decode("\x1b]52;c;fixture\x07q"),
+            [Key::Rejected, Key::Char('q')]
+        );
+        assert!(decode("\x1bPpartial\r\x07q").is_empty());
+        assert_eq!(
+            decode("\x1b[200~\x1b]mock\x07\x1b[201~"),
+            [Key::Paste("\x1b]mock\x07".into())]
+        );
+    }
+
     #[test]
     fn drain_oversize_paste_without_leaking_shortcuts() {
         assert_eq!(decode("\x1b[99;88u"), [Key::Rejected]);
