@@ -30,6 +30,7 @@ readme = "README.md"
 categories = ["command-line-interface"]
 keywords = ["terminal", "tty", "input", "events"]
 name = "bd-terminal"
+repository = "https://github.com/vesper-dynamics/bd-terminal"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
