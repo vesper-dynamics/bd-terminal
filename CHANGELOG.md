@@ -1,6 +1,6 @@
 # Change history
 
-## 0.5.0-dev · 2027-01-02 · unreleased
+## 0.5.0 · 2027-01-02 · unreleased
 
 Add `runner`: one foreground event loop for redraws, signals, suspension, resume and handoff. Add `Event::Resume`; review exhaustive matches.
 
