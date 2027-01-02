@@ -30,7 +30,7 @@ Implement `runner::Interactive` and call `runner::run(&mut app, options)`. It ne
 
 | Method | Application's part |
 | --- | --- |
-| `render(size)` | Return clipped rows from a renderer such as `bd_ui::surface::Surface` |
+| `render(size)` | Return clipped rows from a renderer such as `bd_ui::Surface` |
 | `handle(event, size)` | Apply input and return a `Flow` |
 | `update()` | Advance timers, once per turn even during sustained input |
 | `wait()` | Longest wait for input, 80 ms by default |
