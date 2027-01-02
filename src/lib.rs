@@ -1,4 +1,4 @@
-//! Unix terminal leases and single-byte input without read-ahead.
+//! Unix terminal ownership: leases, single-byte input, screens and a foreground runner.
 #![deny(missing_docs)]
 mod events;
 mod options;
@@ -19,6 +19,8 @@ pub use input::Key;
 pub use overlay::Overlay;
 pub use screen::{Cursor, Screen};
 #[cfg(all(feature = "signals", target_os = "linux"))]
+pub mod runner;
+#[cfg(all(feature = "signals", target_os = "linux"))]
 pub mod signals;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -26,6 +28,7 @@ use rustix::{
 };
 use std::io::{self, Write, stderr, stdin};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 // Nested leases would restore the wrong snapshot on an out-of-order drop.
 static TAKEN: AtomicBool = AtomicBool::new(false);
@@ -58,30 +61,10 @@ pub struct Lease {
     custom_cursor: bool,
 }
 
-/// Detect modern terminals that natively support Kitty keyboard disambiguation
-/// and OSC 133 semantic prompt markers without multiplexer interference.
-pub fn detect_modern() -> bool {
-    if std::env::var_os("NO_COLOR").is_some()
-        || std::env::var_os("TMUX").is_some()
-        || std::env::var_os("STY").is_some()
-    {
-        return false;
-    }
-    if std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
-        || std::env::var_os("KITTY_WINDOW_ID").is_some()
-    {
-        return true;
-    }
-    matches!(
-        std::env::var("TERM_PROGRAM").ok().as_deref(),
-        Some("ghostty" | "WezTerm" | "foot" | "kitty")
-    )
-}
-
 impl Lease {
     /// Acquire raw input, enable bracketed paste and start a fresh prompt.
     /// An existing lease fails immediately, including on another thread.
-    pub fn acquire(kitty: bool, mouse: bool) -> io::Result<Self> {
+    pub fn open(kitty: bool, mouse: bool) -> io::Result<Self> {
         let lease = Self::raw(kitty, mouse)?;
         lease.begin_prompt()?;
         Ok(lease)
@@ -113,7 +96,7 @@ impl Lease {
         // If the last program left a partial line, force a wrap before a
         // redraw can erase its output. At column zero the padding ends at
         // the right margin and CR cancels delayed wrap without scrolling.
-        let padding = " ".repeat(cols().saturating_sub(1));
+        let padding = " ".repeat(size().0.saturating_sub(1));
         emit(&format!(
             "\x1b[?2004h\x1b[?2026h\x1b[7m%\x1b[0m{padding}\r\x1b[K\x1b[?2026l"
         ))?;
@@ -149,34 +132,28 @@ pub fn emit(s: &str) -> io::Result<()> {
     out.flush()
 }
 
-/// Current row count, falling back to 24 for unknown sizes.
-pub fn rows() -> usize {
-    tcgetwinsize(stderr())
-        .map(|size| size.ws_row as usize)
-        .ok()
-        .filter(|&n| n > 0)
-        .unwrap_or(24)
+/// Current columns and rows, falling back to 80 × 24 for unknown dimensions.
+pub fn size() -> (usize, usize) {
+    let known = tcgetwinsize(stderr()).ok();
+    let axis = |cells: Option<u16>, fallback| {
+        cells
+            .map(usize::from)
+            .filter(|&n| n > 0)
+            .unwrap_or(fallback)
+    };
+    (
+        axis(known.map(|size| size.ws_col), 80),
+        axis(known.map(|size| size.ws_row), 24),
+    )
 }
 
-/// Current column count, falling back to 80 for unknown sizes.
-pub fn cols() -> usize {
-    tcgetwinsize(stderr())
-        .map(|size| size.ws_col as usize)
-        .ok()
-        .filter(|&n| n > 0)
-        .unwrap_or(80)
-}
-
-/// Wait up to the given milliseconds for input. Interrupted polls yield false.
-pub fn ready(ms: i64) -> io::Result<bool> {
-    if ms < 0 {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
+/// Wait up to the given time for input. Interrupted polls yield false.
+pub fn ready(timeout: Duration) -> io::Result<bool> {
     let input = stdin();
     let mut fds = [PollFd::new(&input, PollFlags::IN)];
     let timeout = Timespec {
-        tv_sec: ms / 1000,
-        tv_nsec: (ms % 1000) * 1_000_000,
+        tv_sec: timeout.as_secs().try_into().unwrap_or(i64::MAX),
+        tv_nsec: timeout.subsec_nanos().into(),
     };
     match poll(&mut fds, Some(&timeout)) {
         Err(rustix::io::Errno::INTR) => Ok(false),
@@ -185,7 +162,7 @@ pub fn ready(ms: i64) -> io::Result<bool> {
 }
 
 /// Read exactly one input byte, retrying interruptions and reporting EOF.
-pub fn byte() -> io::Result<u8> {
+pub fn read_byte() -> io::Result<u8> {
     let mut data = [0];
     loop {
         match rustix::io::read(stdin(), &mut data) {
@@ -210,10 +187,5 @@ mod tests {
         });
         assert!(failed.is_err());
         assert!(Owner::claim().is_ok());
-    }
-
-    #[test]
-    fn negative_deadlines_never_block() {
-        assert_eq!(ready(-1).unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 }

@@ -1,5 +1,5 @@
 //! Optional Linux signal handling for single-threaded foreground applications.
-//! Install before raw mode. Drop the screen before stopping or terminating.
+//! Open before raw mode. Drop the screen before stopping or terminating.
 pub use nix::sys::signal::Signal;
 use nix::sys::{
     signal::{SigSet, SigmaskHow, raise},
@@ -17,7 +17,7 @@ pub struct Signals {
 impl Signals {
     /// Route ordinary termination and suspend requests to the event loop.
     /// Only use on the sole thread of a program with no child processes.
-    pub fn install() -> io::Result<Self> {
+    pub fn open() -> io::Result<Self> {
         let mut set = SigSet::empty();
         for signal in [
             Signal::SIGINT,

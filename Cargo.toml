@@ -52,3 +52,7 @@ signals = ["dep:nix"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { workspace = true, optional = true }
+
+[[example]]
+name = "runner"
+required-features = ["signals"]

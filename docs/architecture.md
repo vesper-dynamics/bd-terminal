@@ -1,6 +1,6 @@
 # Terminal ownership
 
-Lease::acquire saves stdin modes, enters raw input and enables requested protocols. Drop attempts to restore state. byte reads exactly one byte. ready polls without buffering. Weft owns escape decoding, signals, foreground jobs and resize policy. Forced termination cannot run a destructor.
+`Lease::open` saves stdin modes, enters raw input and enables requested protocols. Drop attempts to restore state. `read_byte` reads exactly one byte. `ready` polls without buffering. Forced termination cannot run a destructor. Weft owns its escape decoding, signals, foreground jobs and resize policy.
 
 ## Invariant
 
@@ -18,9 +18,13 @@ Direct sibling dependencies in the manifest — None. Other packages resolve thr
 
 [Signals](../src/signals.rs) uses Linux signalfd on the calling thread. The guard restores that thread's previous mask. A multithreaded shell and its foreground jobs need their own signal policy. Weft uses its existing prompt lease and decoder. Application screens and temporary text panels need alternate screen support.
 
+## Foreground runner
+
+[runner.rs](../src/runner.rs) holds the one event loop for full-screen applications. It renders nothing itself: the application returns rows, so this crate stays independent of `bd-ui`. Signals open before the screen and close after it. Each turn updates timers, compares the physical size, draws if needed, checks signals and then reads input. Termination therefore outranks queued input, and sustained input cannot starve timers. Handoff releases the screen and the signal mask, so a child gets ordinary dispositions. The loop runs against a private host trait and is tested with `Virtual`.
+
 ## Current integration
 
-Start at [runtime.rs](../src/runtime.rs) and [events.rs](../src/events.rs). The gallery checks reload, resize, literal paste and restoration. The process browser checks suspension and termination. The signal guard remains single-threaded and Linux-specific.
+Start at [runtime.rs](../src/runtime.rs) and [events.rs](../src/events.rs). The gallery, process browser, skills browser and Spool use the runner. The gallery checks reload, resize, literal paste and restoration. The process browser checks suspension and termination. Spool checks handoff to Git and an editor. The signal guard remains single-threaded and Linux-specific.
 
 ## Temporary display under an existing lease
 

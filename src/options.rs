@@ -53,6 +53,27 @@ impl Capabilities {
     }
 }
 
+impl Capabilities {
+    /// Whether this terminal natively supports Kitty keyboard disambiguation
+    /// and OSC 133 prompt markers, without a multiplexer in between.
+    pub fn has_prompt_protocols() -> bool {
+        use std::env::{var, var_os};
+        if ["NO_COLOR", "TMUX", "STY"]
+            .iter()
+            .any(|name| var_os(name).is_some())
+        {
+            return false;
+        }
+        ["GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID"]
+            .iter()
+            .any(|name| var_os(name).is_some())
+            || matches!(
+                var("TERM_PROGRAM").ok().as_deref(),
+                Some("ghostty" | "WezTerm" | "foot" | "kitty")
+            )
+    }
+}
+
 /// Build a control-free HTTPS link label inside OSC 8. Show the destination
 /// to users before opening links from untrusted sources.
 pub fn link(url: &str, label: &str) -> Option<String> {

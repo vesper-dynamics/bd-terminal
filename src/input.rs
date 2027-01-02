@@ -1,6 +1,6 @@
 //! A bounded application keyboard decoder. Paste payloads never become keys.
-use crate::{byte, ready};
-use std::io;
+use crate::{read_byte, ready};
+use std::{io, time::Duration};
 
 /// Common application keys, with unrecognized sequences kept out of shortcuts.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,24 +69,24 @@ struct ControlString {
 }
 
 impl Decoder {
-    pub(super) fn read(&mut self, timeout: u16) -> io::Result<Option<Key>> {
+    pub(super) fn read(&mut self, timeout: Duration) -> io::Result<Option<Key>> {
         // Cap work per turn even if another process is continuously writing.
         for i in 0..512 {
             let wait = if !self.paste && self.buf == b"\x1b" {
-                32
+                Duration::from_millis(32)
             } else if i == 0 {
                 timeout
             } else {
-                0
+                Duration::ZERO
             };
-            if !ready(wait.into())? {
+            if !ready(wait)? {
                 if !self.paste && self.buf == b"\x1b" {
                     self.buf.clear();
                     return Ok(Some(Key::Esc));
                 }
                 break;
             }
-            if let Some(key) = self.push(byte()?) {
+            if let Some(key) = self.push(read_byte()?) {
                 return Ok(Some(key));
             }
         }

@@ -1,6 +1,6 @@
 //! A common frame and event interface for real and deterministic terminals.
 use crate::{Key, Screen};
-use std::{collections::VecDeque, io};
+use std::{collections::VecDeque, io, time::Duration};
 
 /// One event per dispatch. Timers never manufacture keystrokes.
 #[derive(Debug, PartialEq, Eq)]
@@ -11,25 +11,28 @@ pub enum Event {
     Resize(usize, usize),
     /// Timeout expired or poll was interrupted.
     Tick,
+    /// The process continued after a suspension and owns the terminal again.
+    /// Reported by [`runner::run`](crate::runner::run), never by a terminal.
+    Resume,
 }
 
 /// The application owns state and decides when to redraw.
 pub trait Terminal {
     /// Geometry in cells.
     fn size(&self) -> (usize, usize);
-    /// Wait at most the requested milliseconds, plus escape disambiguation.
-    fn next(&mut self, timeout_ms: u16) -> io::Result<Event>;
+    /// Wait at most the requested time, plus escape disambiguation.
+    fn read(&mut self, timeout: Duration) -> io::Result<Event>;
     /// Present a pre-clipped, SGR-only frame.
-    fn present(&mut self, rows: Vec<String>) -> io::Result<()>;
+    fn present(&mut self, rows: &[String]) -> io::Result<()>;
 }
 
 impl Terminal for Screen {
     fn size(&self) -> (usize, usize) {
         Screen::size(self)
     }
-    fn next(&mut self, timeout_ms: u16) -> io::Result<Event> {
+    fn read(&mut self, timeout: Duration) -> io::Result<Event> {
         let before = self.size();
-        if let Some(k) = self.read(timeout_ms)? {
+        if let Some(k) = self.decoder.read(timeout)? {
             return Ok(Event::Input(k));
         }
         let (w, h) = self.size();
@@ -38,21 +41,8 @@ impl Terminal for Screen {
         }
         Ok(Event::Tick)
     }
-    fn present(&mut self, rows: Vec<String>) -> io::Result<()> {
-        self.draw(rows)
-    }
-}
-
-impl Screen {
-    /// Await input cooperatively using a host-supplied async timer. There is
-    /// no background reader to outlive cancellation or a terminal handoff.
-    pub async fn poll_async<F: Future<Output = ()>>(&mut self, wait: F) -> io::Result<Event> {
-        let event = self.next(0)?;
-        if event != Event::Tick {
-            return Ok(event);
-        }
-        wait.await;
-        self.next(0)
+    fn present(&mut self, rows: &[String]) -> io::Result<()> {
+        Screen::present(self, rows)
     }
 }
 
@@ -62,7 +52,7 @@ pub struct Virtual {
     size: (usize, usize),
     events: VecDeque<Event>,
     frame: Vec<String>,
-    elapsed: u64,
+    elapsed: Duration,
 }
 
 impl Virtual {
@@ -81,8 +71,8 @@ impl Virtual {
     pub fn frame(&self) -> &[String] {
         &self.frame
     }
-    /// Synthetic milliseconds advanced on idle ticks.
-    pub fn elapsed_ms(&self) -> u64 {
+    /// Synthetic time advanced on idle ticks.
+    pub fn elapsed(&self) -> Duration {
         self.elapsed
     }
 }
@@ -91,32 +81,31 @@ impl Terminal for Virtual {
     fn size(&self) -> (usize, usize) {
         self.size
     }
-    fn next(&mut self, timeout_ms: u16) -> io::Result<Event> {
+    fn read(&mut self, timeout: Duration) -> io::Result<Event> {
         let event = self.events.pop_front().unwrap_or(Event::Tick);
         match event {
             Event::Resize(w, h) => self.size = (w, h),
-            Event::Tick => self.elapsed = self.elapsed.saturating_add(timeout_ms.into()),
+            Event::Tick => self.elapsed = self.elapsed.saturating_add(timeout),
             _ => {}
         }
         Ok(event)
     }
-    fn present(&mut self, mut rows: Vec<String>) -> io::Result<()> {
-        crate::screen::validate(&rows)?;
-        rows.truncate(self.size.1);
-        self.frame = rows;
+    fn present(&mut self, rows: &[String]) -> io::Result<()> {
+        crate::screen::validate(rows)?;
+        self.frame = rows[..rows.len().min(self.size.1)].to_vec();
         Ok(())
     }
 }
 
 #[test]
 fn virtual_time_resize_and_frame_isolation() {
+    let wait = Duration::from_millis(12);
     let mut term = Virtual::new(80, 24);
     term.push(Event::Resize(10, 1));
-    assert_eq!(term.next(12).unwrap(), Event::Resize(10, 1));
-    term.present(vec!["\x1b[1mOK".into(), "extra".into()])
-        .unwrap();
-    assert!(term.present(vec!["\x1b[2J".into()]).is_err());
+    assert_eq!(term.read(wait).unwrap(), Event::Resize(10, 1));
+    term.present(&["\x1b[1mOK".into(), "extra".into()]).unwrap();
+    assert!(term.present(&["\x1b[2J".into()]).is_err());
     assert_eq!(term.frame(), ["\x1b[1mOK"]);
-    assert_eq!(term.next(12).unwrap(), Event::Tick);
-    assert_eq!(term.elapsed_ms(), 12);
+    assert_eq!(term.read(wait).unwrap(), Event::Tick);
+    assert_eq!(term.elapsed(), wait);
 }

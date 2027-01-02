@@ -61,7 +61,7 @@ pub struct Overlay {
 impl Overlay {
     /// Present trusted, pre-clipped SGR rows. Return false on a resize race.
     pub fn present(&mut self, size: (usize, usize), rows: &[String]) -> io::Result<bool> {
-        self.paint(size, (crate::cols(), crate::rows()), rows, emit)
+        self.paint(size, crate::size(), rows, emit)
     }
     fn paint(
         &mut self,

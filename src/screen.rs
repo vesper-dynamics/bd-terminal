@@ -1,5 +1,5 @@
 //! Exclusive alternate screen, independent of the inline prompt protocol.
-use crate::{Key, Lease, cols, emit, input::Decoder, rows};
+use crate::{Lease, emit, input::Decoder};
 use std::{
     fmt::Write,
     io::{self, IsTerminal},
@@ -19,20 +19,16 @@ pub enum Cursor {
 pub struct Screen {
     _lease: Lease,
     options: crate::Options,
-    decoder: Decoder,
+    pub(crate) decoder: Decoder,
     size: (usize, usize),
     previous: Vec<String>,
     caret: Option<Option<(usize, usize, Cursor)>>,
 }
 
 impl Screen {
-    /// Require interactive input and stderr. No output is written to stdout.
-    pub fn enter() -> io::Result<Self> {
-        Self::with_options(crate::Options::default())
-    }
-
-    /// Enable only requested terminal protocols, restoring them on drop.
-    pub fn with_options(options: crate::Options) -> io::Result<Self> {
+    /// Require interactive input and stderr. Enable only requested terminal
+    /// protocols, restoring them on drop. No output is written to stdout.
+    pub fn open(options: crate::Options) -> io::Result<Self> {
         if !io::stdin().is_terminal()
             || !io::stderr().is_terminal()
             || std::env::var_os("TERM").is_some_and(|v| v == "dumb")
@@ -68,23 +64,13 @@ impl Screen {
 
     /// Current display size in columns and rows.
     pub fn size(&self) -> (usize, usize) {
-        (cols(), rows())
+        crate::size()
     }
 
-    /// Wait for an application key or yield to timers and resize handling.
-    pub fn read(&mut self, timeout_ms: u16) -> io::Result<Option<Key>> {
-        self.decoder.read(timeout_ms)
-    }
-
-    /// Present trusted, pre-clipped, SGR-only rows. Repaint changed rows
-    /// together and clear old cells on shrink or geometry changes.
-    pub fn draw(&mut self, lines: Vec<String>) -> io::Result<()> {
-        self.present_rows(&lines)
-    }
-
-    /// Present a borrowed complete image. Only changed rows are copied on success.
+    /// Present a complete image of trusted, pre-clipped, SGR-only rows. Repaint
+    /// changed rows together and clear old cells on shrink or geometry changes.
     /// Invalidate the shadow after a partial write so a retry repaints the screen.
-    pub fn present_rows(&mut self, lines: &[String]) -> io::Result<()> {
+    pub fn present(&mut self, lines: &[String]) -> io::Result<()> {
         let size = self.size();
         let lines = &lines[..lines.len().min(size.1)];
         let reset = size != self.size;
@@ -116,16 +102,16 @@ impl Screen {
     }
 
     /// Set the cursor after painting. None hides it. Invalid positions do not emit controls.
-    pub fn cursor(&mut self, position: Option<(usize, usize, Cursor)>) -> io::Result<()> {
+    pub fn set_cursor(&mut self, position: Option<(usize, usize, Cursor)>) -> io::Result<()> {
         if self.caret == Some(position) && self.size() == self.size {
             return Ok(());
         }
         self.caret = None;
-        self.set_cursor(position)?;
+        self.write_cursor(position)?;
         self.caret = Some(position);
         Ok(())
     }
-    fn set_cursor(&mut self, position: Option<(usize, usize, Cursor)>) -> io::Result<()> {
+    fn write_cursor(&mut self, position: Option<(usize, usize, Cursor)>) -> io::Result<()> {
         let Some((x, y, shape)) = position else {
             return emit("\x1b[?25l");
         };

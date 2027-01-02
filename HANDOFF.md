@@ -1,13 +1,13 @@
 # bd-terminal · handoff
 
-Updated 2026-12-31.
-
 ## True now
 
 - Leases and restores a terminal around one interactive prompt, with overlays,
   changed-row drawing and optional native image placement.
+- `runner::run` is the event loop for full-screen applications: signals, redraws,
+  suspension, resume and handoff. bd-process, bd-skills, bd-showcase and Spool use it.
 - Discards unsolicited control-string payloads, so replies never become shortcuts.
-- Linux only. The signal guard is single-threaded.
+- Linux only for signals and the runner, which need a single-threaded program.
 
 ## Broken or untested
 
@@ -17,4 +17,4 @@ Updated 2026-12-31.
 ## Next
 
 - Verify shutdown during a prompt, panel and incomplete paste on a controlling terminal.
-- Test repeated handoff and stopped jobs before distribution.
+- Test stopped jobs before distribution.

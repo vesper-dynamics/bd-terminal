@@ -84,7 +84,7 @@ impl Overlay {
             }
         };
         let frame = image.encode(size, id)?;
-        if (crate::cols(), crate::rows()) != (size.0.into(), size.1.into()) {
+        if crate::size() != (size.0.into(), size.1.into()) {
             return Ok(false);
         }
         *state = State::Graphic(id);

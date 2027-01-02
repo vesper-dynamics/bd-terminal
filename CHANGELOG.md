@@ -1,5 +1,11 @@
 # Change history
 
+## 0.5.0-dev · 2027-01-02 · unreleased
+
+Add `runner`: one foreground event loop for redraws, signals, suspension, resume and handoff. Add `Event::Resume`; review exhaustive matches.
+
+Renamed: `Screen::enter` and `with_options` to `Screen::open(options)`, `Lease::acquire` and `Signals::install` to `open`, `draw` and `present_rows` to `present(&rows)`, `Terminal::next(ms)` to `read(Duration)`, `ready(ms)` to `ready(Duration)`, `byte` to `read_byte`, `cursor` to `set_cursor`, `cols` and `rows` to `size`, `detect_modern` to `Capabilities::has_prompt_protocols`, `Virtual::elapsed_ms` to `elapsed`. Removed `Screen::poll_async`.
+
 ## 0.5.0-dev · 2026-12-17 · unreleased
 
 Add borrowed row presentation, failure invalidation, hardware cursor placement, F1–F12 decoding and modified navigation. Review exhaustive matches for the new Key variant.
